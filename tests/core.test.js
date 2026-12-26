@@ -412,12 +412,12 @@ test('a reference instrument sets the reference key; the song key never changes'
 test('a song survives the trip through its QR digits', async () => {
   const song = { text: 'C  G\nhéllo ♯ wörld\n', title: 'T', artist: '', base: { shape: '', capo: 2, key: '' }, ref: 9,
     instruments: [inst({ id: 4, name: 'vox', chords: false }), inst({ id: 9, name: 'guitar', capo: 3 })] };
-  const digits = await T.encodeSong(song, { collapse: true, notes: false, qr: true, maxFont: 9, minFont: 7, layout: 'flat' });
+  const digits = await T.encodeSong(song, { collapse: true, notes: false, qr: true, maxFont: 9, minFont: 7, layout: 'flat', split: true });
   assert.match(digits, /^\d+$/);
   const o = await T.decodeSong(digits);
   assert.equal(T.songKey(o.songs[0]), T.songKey(song));
   assert.equal(o.songs[0].ref, 2);
-  assert.deepEqual([o.collapse, o.notes, o.maxFont, o.layout], [true, false, 9, 'flat']);
+  assert.deepEqual([o.collapse, o.notes, o.maxFont, o.layout, o.split], [true, false, 9, 'flat', true]);
   assert.equal(T.parseHash('#i=guitar+1&q=' + digits).q, digits);
   await assert.rejects(T.decodeSong('abc'));
   assert.equal(digits[0], '1');                                          // format version
@@ -451,4 +451,22 @@ test('A4 portrait with two columns: both start below the title, the second clear
   const right = [...first.matchAll(/class="ln[^"]*" style="top:([\d.]+)pt[^"]*left:([\d.]+)pt/g)].filter((m) => +m[2] > 200).map((m) => +m[1]);
   const top = +first.match(/class="qr" style="[^"]*top:([\d.]+)pt/)[1];
   assert.ok(right.length && Math.min(...right) >= top + qr.n);
+});
+
+test('splitting sections fills columns and pages, keeping chords with their lyrics and headers with their first line', () => {
+  const verse = (n) => `[Verse ${n}]\n` + Array.from({ length: 6 + (n * 5) % 11 }, (_, i) => `C  G\nline ${n}-${i} here\n${i % 4 === 3 ? '\n' : ''}`).join('') + '\n';
+  const song = T.applyInstrument(T.parse('T\n\n' + Array.from({ length: 30 }, (_, i) => verse(i + 1)).join('')), inst({}), 0);
+  const meta = { title: 'T', artist: '', instName: 'g', desc: 'd', notes: [] };
+  const lyrics = (r) => [...r.html.matchAll(/line \d+-\d+ here/g)].map((m) => m[0]);
+  for (const layout of ['flat', 'a4', 'a4-2col']) {
+    const whole = T.renderInstrument(song, meta, { layout }), split = T.renderInstrument(song, meta, { layout, split: true });
+    assert.ok(split.pages < whole.pages, layout);
+    assert.deepEqual(lyrics(split), lyrics(whole));   // nothing lost or reordered
+  }
+  const { pages } = T.layout(song, meta, 9.5, false, 7.5, undefined, true);
+  assert.ok(pages.slice(1).some((p) => p[0].row.kind !== 'header'));
+  for (const p of pages) {
+    assert.ok(!['lyric', 'gap'].includes(p[0].row.kind));
+    assert.ok(!['chords', 'header'].includes(p[p.length - 1].row.kind));
+  }
 });

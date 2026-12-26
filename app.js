@@ -67,7 +67,7 @@ Light the way back home (x2)
 
   const state = {
     songs: [newSong()], cur: 0, activeKey: null,
-    collapse: false, notes: true, qr: true, maxFont: 9.5, minFont: 7.5, layout: 'auto', printAll: false,
+    collapse: false, notes: true, qr: true, maxFont: 9.5, minFont: 7.5, layout: 'auto', split: false, printAll: false,
     editorPreview: true,       // the large editor shows a live preview next to the text
     view: 'sheets',            // preview only: 'sheets' = as printed (booklets imposed for folding), 'read' = pages in reading order
     jamA: null, jamB: null, jamFont: 15,
@@ -93,7 +93,7 @@ Light the way back home (x2)
       songs = [{ text: s.text, title: s.title, artist: s.artist, base: s.base, instruments: s.instruments, baseKey: s.baseKey }];
       if (s.active) state.activeKey = 'i' + s.active;
     } else return false;
-    for (const k of ['collapse', 'notes', 'qr', 'maxFont', 'minFont', 'layout', 'printAll', 'view', 'editorPreview', 'jamA', 'jamB', 'jamFont', 'activeKey']) if (k in s) state[k] = s[k];
+    for (const k of ['collapse', 'notes', 'qr', 'maxFont', 'minFont', 'layout', 'split', 'printAll', 'view', 'editorPreview', 'jamA', 'jamB', 'jamFont', 'activeKey']) if (k in s) state[k] = s[k];
     state.songs = songs.map((sg, n) => {
       const base = Object.assign({ shape: '', capo: 0, key: '' }, sg.base || {});
       if (sg.baseKey) base.shape = sg.baseKey;
@@ -254,7 +254,7 @@ Light the way back home (x2)
   const qrCodes = new Map();    // link -> code
   function qrOf(song, inst) {
     if (!state.qr || !song.text.trim() || typeof CompressionStream === 'undefined') return null;
-    const key = T.songKey(song) + JSON.stringify([state.collapse, state.notes, state.maxFont, state.minFont, state.layout]);
+    const key = T.songKey(song) + JSON.stringify([state.collapse, state.notes, state.maxFont, state.minFont, state.layout, state.split]);
     const c = qrDigits.get(song.id);
     if (!c || c.key !== key) {   // compressing is asynchronous: leave the code out for now and render again when it is ready
       const mine = { key, digits: null };
@@ -344,7 +344,7 @@ Light the way back home (x2)
         byKey.get(k).items.push({ info, inst, si });
       }
     });
-    const opts = { maxSize: state.maxFont, minSize: state.minFont, layout: state.layout };
+    const opts = { maxSize: state.maxFont, minSize: state.minFont, layout: state.layout, split: state.split };
     const results = books.map((book) => {
       const items = book.items.filter((it) => it.info.s.sections.length);
       const r = items.length ? T.renderBook(items.map((it) => partOf(it.info, it.inst)), opts)
@@ -550,7 +550,7 @@ Light the way back home (x2)
   }
   function syncOptions() {
     $('layout').value = state.layout; $('printAll').checked = !!state.printAll;
-    for (const k of ['collapse', 'notes', 'qr']) $(k).checked = state[k];
+    for (const k of ['collapse', 'notes', 'qr', 'split']) $(k).checked = state[k];
     for (const k of ['maxFont', 'minFont']) $(k).value = state[k];
   }
   $('exportCfg').addEventListener('click', downloadConfig);
@@ -580,6 +580,7 @@ Light the way back home (x2)
   bind('collapse', 'collapse', (el) => el.checked);
   bind('notes', 'notes', (el) => el.checked);
   bind('qr', 'qr', (el) => el.checked);
+  bind('split', 'split', (el) => el.checked);
   bind('layout', 'layout');
   bind('maxFont', 'maxFont', (el) => Math.max(6, Math.min(14, parseFloat(el.value) || 9.5)));
   bind('minFont', 'minFont', (el) => Math.max(5, Math.min(14, parseFloat(el.value) || 7.5)));
@@ -623,7 +624,7 @@ Light the way back home (x2)
     const info = infoOf(song);
     const inst = song.instruments.find((i) => i.id === ed.inst);
     if (!info.s.sections.length) { $('eprev').innerHTML = '<div class="evinfo">Nothing to preview yet.</div>'; return; }
-    const r = T.renderBook([partOf(info, inst)], { maxSize: state.maxFont, minSize: state.minFont, layout: 'flat' });
+    const r = T.renderBook([partOf(info, inst)], { maxSize: state.maxFont, minSize: state.minFont, layout: 'flat', split: state.split });
     const w = $('eprev').clientWidth - 20;
     $('eprev').innerHTML = `<div class="evinfo">${plural(r.pages, 'page')}</div>` +
       `<div id="eprevin" style="zoom:${Math.min(1, w / (841.89 * 96 / 72)).toFixed(3)}">${r.html}</div>`;
