@@ -576,8 +576,9 @@
     return lines;
   }
 
-  /** tops: where the text starts on the first pages (or columns); the rest start at 0. */
-  function paginate(sections, tops, lh, cols, usable) {
+  /** tops: where the text starts on the first pages (or columns); the rest start at 0.
+   *  split: fill each page, breaking sections between lines; otherwise a section that fits on one page is kept whole. */
+  function paginate(sections, tops, lh, cols, usable, split) {
     const pages = [[]];
     let y = tops[0], first = true;
     const newPage = () => { pages.push([]); y = tops[pages.length - 1] || 0; };
@@ -588,11 +589,12 @@
       const total = heights.reduce((a, b) => a + b, 0);
       let lead = (pages[pages.length - 1].length || y > 0) && !first ? lh * 0.6 : 0;
       first = false;
-      if (y + lead + total > usable && total <= usable && pages[pages.length - 1].length) newPage();
+      if (!split && y + lead + total > usable && total <= usable && pages[pages.length - 1].length) newPage();
       units.forEach((u, k) => {
         const h = heights[k];
         const cur = () => pages[pages.length - 1];
         if (u[0].kind === 'gap' && (!cur().length || y === 0)) return;
+        if (u[0].kind === 'gap' && y + h > usable) { y = usable; return; }   // the page break replaces the gap
         if (y + lead + h > usable && cur().length) { newPage(); lead = 0; }
         if (!cur().length) lead = 0;
         y += lead; lead = 0;
@@ -606,7 +608,7 @@
 
   /** The font is sized so ~97% of the lines fit the page width, but never below minSize (default MIN_SIZE):
    *  at the minimum, wider lines wrap instead of shrinking the text further. minSize is capped at maxSize. */
-  function layout(sections, meta, maxSize, fit, minSize, geo) {
+  function layout(sections, meta, maxSize, fit, minSize, geo, split) {
     geo = geo || GEO_A5;
     const CONTENT_W = geo.cw;
     const lo = Math.min(minSize || MIN_SIZE, maxSize);
@@ -619,7 +621,7 @@
       const tb = titleBlock(meta.title, meta.artist, meta.instName, meta.desc, meta.notes, room);
       const tbH = tb.reduce((a, l) => a + l.adv, 0) + 4;
       if (geo.full) {   // two columns: the first starts under the title, the second also clears the QR code
-        const columns = paginate(sections, [tbH, Math.max(tbH, q ? q + QR_GAP : 0)], lh, cols, geo.ph - TOP - BOTTOM);
+        const columns = paginate(sections, [tbH, Math.max(tbH, q ? q + QR_GAP : 0)], lh, cols, geo.ph - TOP - BOTTOM, split);
         const pages = [];
         columns.forEach((c, k) => {
           const x = k % 2 ? COL_W + COL_GAP : 0;
@@ -630,7 +632,7 @@
       }
       // The song starts right under the title, beside the QR code, if its first lines are short enough; else it moves down until none hits the code.
       for (let y = tbH; ; y += lh / 2) {
-        const pages = paginate(sections, [y], lh, cols, geo.ph - TOP - BOTTOM);
+        const pages = paginate(sections, [y], lh, cols, geo.ph - TOP - BOTTOM, split);
         if (!q || y >= q + QR_GAP || !pages[0].some((p) => p.y < q + QR_GAP && rowCols(p.row) * 0.6 * sz > room)) return { pages, size: sz, lh, tb };
       }
     };
@@ -708,7 +710,7 @@
     const refs = [], ranges = [];
     let size = 0;
     for (const p of parts) {
-      const L = layout(p.sections, p.meta, opts.maxSize || MAX_SIZE, fit, opts.minSize, want === 'a4-2col' ? GEO_A4_2COL : a4 ? GEO_A4 : GEO_A5);
+      const L = layout(p.sections, p.meta, opts.maxSize || MAX_SIZE, fit, opts.minSize, want === 'a4-2col' ? GEO_A4_2COL : a4 ? GEO_A4 : GEO_A5, opts.split);
       ranges.push({ title: p.meta.title, from: refs.length + 1, to: refs.length + L.pages.length });
       L.pages.forEach((_, i) => refs.push({ L, meta: p.meta, local: i + 1 }));
       size = size ? Math.min(size, L.size) : L.size;
@@ -790,7 +792,7 @@
   /** The part of the app state worth sharing: songs (tabs, key/capo, instruments) and the print options; not UI state. */
   function shareSnapshot(st) {
     const o = { songs: st.songs.map((sg) => ({ text: sg.text, title: sg.title, artist: sg.artist, base: sg.base, ref: sg.ref, instruments: sg.instruments })) };
-    for (const k of ['cur', 'collapse', 'notes', 'qr', 'maxFont', 'minFont', 'layout', 'printAll', 'view']) o[k] = st[k];
+    for (const k of ['cur', 'collapse', 'notes', 'qr', 'maxFont', 'minFont', 'layout', 'split', 'printAll', 'view']) o[k] = st[k];
     return o;
   }
   async function encodeShare(obj) {
@@ -807,7 +809,7 @@
   // One song as a string of digits, for the printed QR code (#i=<instrument>&q=<digits>): digits are what QR codes store most densely.
   // The first digit is the format version. Printed codes can't be updated, so decodeSong must keep reading every version ever released.
   const SONG_FORMAT = '1';   // 1 = deflate-raw JSON, as a number
-  const PRINT_OPTS = ['collapse', 'notes', 'qr', 'maxFont', 'minFont', 'layout'];
+  const PRINT_OPTS = ['collapse', 'notes', 'qr', 'maxFont', 'minFont', 'layout', 'split'];   // stored by position: only ever append
   const songKey = (sg) => JSON.stringify([sg.text, sg.title, sg.artist, sg.base.shape, sg.base.capo, sg.base.key, sg.instruments.findIndex((i) => i.id === sg.ref),
     sg.instruments.map((i) => [i.name, i.chords ? 1 : 0, i.tuning, i.capo, i.shape])]);
   async function encodeSong(sg, opts) {

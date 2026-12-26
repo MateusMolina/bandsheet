@@ -26,6 +26,8 @@ Vocabulary: **shape** = the chord shapes being fingered (named like a key: "A sh
 5. **Print…** (Ctrl/Cmd+P prints the same sheets). The view shows the paper settings to use in the print dialog.
    - **Layout**: *Booklet* (A4 landscape, two A5 pages per side, arranged for folding; print duplex, flip on the short edge), *Side by side*
      (two pages per A4, no folding), *A4 portrait* (one page per A4, in one or two columns), or *Auto* (booklet if 3+ pages, else side by side).
+   - **Allow splitting sections**: a section can continue in the next column or on the next page, so no space is left empty. Off by default:
+     a section that doesn't fit moves there whole. Chords stay with their lyric line and tab blocks stay in one piece.
    - **View** switches the preview between the printed sheets and reading order. Printing is not affected.
    - **Max / min font**: text shrinks to fit the width, down to the minimum; longer lines wrap with their chords.
    - **QR code**: printed at the top right of each song's first page. See below.
