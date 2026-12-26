@@ -470,6 +470,10 @@
   const GEO_A5 = { cw: CONTENT_W, ph: PH };
   const GEO_A4 = { cw: A4_W - 2 * A4_M, ph: A4_H };
 
+  // the same page with two columns; the title block and QR code span both
+  const COL_GAP = 16, COL_W = (A4_W - 2 * A4_M - COL_GAP) / 2;
+  const GEO_A4_2COL = { cw: COL_W, ph: A4_H, full: A4_W - 2 * A4_M };
+
   const rowHeight = (kind, lh) => (kind === 'header' ? lh * 1.3 : kind === 'gap' ? lh * 0.45 : lh);
   const unitHeight = (u, lh) =>
     u.reduce((a, r) => a + rowHeight(r.kind, lh), 0) +
@@ -572,10 +576,11 @@
     return lines;
   }
 
-  function paginate(sections, tbHeight, lh, cols, usable) {
+  /** tops: where the text starts on the first pages (or columns); the rest start at 0. */
+  function paginate(sections, tops, lh, cols, usable) {
     const pages = [[]];
-    let y = tbHeight, first = true;
-    const newPage = () => { pages.push([]); y = 0; };
+    let y = tops[0], first = true;
+    const newPage = () => { pages.push([]); y = tops[pages.length - 1] || 0; };
     for (const sec of sections) {
       const units = sec.units.map((u) => wrapUnit(u, cols));
       if (sec.title) units[0] = [row('header', { text: sec.title })].concat(units[0]);
@@ -610,12 +615,22 @@
     const run = (sz) => {
       const cols = Math.floor(CONTENT_W / (0.6 * sz));
       const lh = sz * 1.22;
-      const q = meta.qr ? meta.qr.n * QR_MODULE : 0, room = q ? CONTENT_W - q - QR_GAP : 0;
+      const q = meta.qr ? meta.qr.n * QR_MODULE : 0, room = q ? (geo.full || CONTENT_W) - q - QR_GAP : 0;
       const tb = titleBlock(meta.title, meta.artist, meta.instName, meta.desc, meta.notes, room);
       const tbH = tb.reduce((a, l) => a + l.adv, 0) + 4;
+      if (geo.full) {   // two columns: the first starts under the title, the second also clears the QR code
+        const columns = paginate(sections, [tbH, Math.max(tbH, q ? q + QR_GAP : 0)], lh, cols, geo.ph - TOP - BOTTOM);
+        const pages = [];
+        columns.forEach((c, k) => {
+          const x = k % 2 ? COL_W + COL_GAP : 0;
+          if (!x) pages.push([]);
+          pages[pages.length - 1].push(...c.map((p) => ({ row: p.row, y: p.y, x, r: x ? 0 : COL_W + COL_GAP })));
+        });
+        return { pages, size: sz, lh, tb };
+      }
       // The song starts right under the title, beside the QR code, if its first lines are short enough; else it moves down until none hits the code.
       for (let y = tbH; ; y += lh / 2) {
-        const pages = paginate(sections, y, lh, cols, geo.ph - TOP - BOTTOM);
+        const pages = paginate(sections, [y], lh, cols, geo.ph - TOP - BOTTOM);
         if (!q || y >= q + QR_GAP || !pages[0].some((p) => p.y < q + QR_GAP && rowCols(p.row) * 0.6 * sz > room)) return { pages, size: sz, lh, tb };
       }
     };
@@ -666,17 +681,17 @@
     }
     h += `<div class="pn" style="${single ? 'left:0;right:0;text-align:center' : (odd ? 'right' : 'left') + ':' + f(OUTER) + 'pt'}">${globalNo}</div>`;
     for (const p of L.pages[localNo - 1]) {
-      const r = p.row, top = f(TOP + p.y);
+      const r = p.row, top = f(TOP + p.y), x = left + (p.x || 0);   // x, r: the column's place on a two-column page
       if (r.kind === 'gap') continue; // spacing only; has no text to draw
       const common = `top:${top}pt;height:${f(lh)}pt;line-height:${f(lh)}pt;font-size:${f(sz)}pt`;
       if (r.kind === 'chords') {
-        h += `<div class="ln" style="${common};left:${f(left)}pt">` +
+        h += `<div class="ln" style="${common};left:${f(x)}pt">` +
           r.segs.map((g) => `<span class="${g.ch ? 'ch' : 'fl'}" style="left:${g.c}ch">${esc(g.t)}</span>`).join('') + '</div>';
       } else if (r.kind === 'header') {
-        h += `<div class="hd" style="top:${top}pt;left:${f(left)}pt;right:${f(right + (q && p.y < q + QR_GAP ? q + QR_GAP : 0))}pt;font-size:${f(sz * 0.95)}pt;line-height:${f(lh)}pt"><b>${esc(r.text.toUpperCase())}</b><i></i></div>`;
+        h += `<div class="hd" style="top:${top}pt;left:${f(x)}pt;right:${f(right + (p.r !== undefined ? p.r : q && p.y < q + QR_GAP ? q + QR_GAP : 0))}pt;font-size:${f(sz * 0.95)}pt;line-height:${f(lh)}pt"><b>${esc(r.text.toUpperCase())}</b><i></i></div>`;
       } else {
         const cls = r.kind === 'note' ? 'nl' : 'tx';
-        h += `<div class="ln ${cls}" style="${common};left:${f(left)}pt">${esc(r.text)}</div>`;
+        h += `<div class="ln ${cls}" style="${common};left:${f(x)}pt">${esc(r.text)}</div>`;
       }
     }
     return h;
@@ -688,19 +703,19 @@
   function renderBook(parts, opts) {
     opts = opts || {};
     const want = opts.layout || 'auto'; // auto: booklet for 3+ pages, plain side-by-side spreads for 1–2
-    const a4 = want === 'a4';
+    const a4 = want === 'a4' || want === 'a4-2col';
     const fit = !opts.noFit && want !== 'flat' && !a4 && parts.length === 1;
     const refs = [], ranges = [];
     let size = 0;
     for (const p of parts) {
-      const L = layout(p.sections, p.meta, opts.maxSize || MAX_SIZE, fit, opts.minSize, a4 ? GEO_A4 : GEO_A5);
+      const L = layout(p.sections, p.meta, opts.maxSize || MAX_SIZE, fit, opts.minSize, want === 'a4-2col' ? GEO_A4_2COL : a4 ? GEO_A4 : GEO_A5);
       ranges.push({ title: p.meta.title, from: refs.length + 1, to: refs.length + L.pages.length });
       L.pages.forEach((_, i) => refs.push({ L, meta: p.meta, local: i + 1 }));
       size = size ? Math.min(size, L.size) : L.size;
     }
     const n = refs.length;
-    const mode = a4 ? 'a4' : want === 'flat' || (want === 'auto' && n <= 2) ? 'flat' : 'booklet';
-    const sides = mode === 'a4' ? Array.from({ length: Math.max(n, 1) }, (_, k) => [k + 1 <= n ? k + 1 : null, null]) : mode === 'flat' ? flatOrder(n) : bookletOrder(n);
+    const mode = a4 ? want : want === 'flat' || (want === 'auto' && n <= 2) ? 'flat' : 'booklet';
+    const sides = a4 ? Array.from({ length: Math.max(n, 1) }, (_, k) => [k + 1 <= n ? k + 1 : null, null]) : mode === 'flat' ? flatOrder(n) : bookletOrder(n);
     const sideOf = {};
     sides.forEach(([a, b], k) => { if (a) sideOf[a] = k; if (b) sideOf[b] = k; });
     ranges.forEach((r) => { r.side = sideOf[r.from] || 0; });
@@ -717,7 +732,7 @@
       return html;
     };
     // what gets printed: a flat spread per side, or booklet sheets imposed for folding (pages are NOT in reading order)
-    const html = mode === 'a4'
+    const html = a4
       ? build(sides, (k, a) => `Page ${a} — A4 portrait`, false)
       : mode === 'flat'
       ? build(sides, (k, a, b) => `Side ${k + 1} — pages ${lab(a)} | ${lab(b)}`, false)
@@ -725,7 +740,7 @@
     // the same pages in reading order, for previewing only
     const htmlReading = mode !== 'booklet' ? html
       : build(flatOrder(n), (k, a, b) => `Pages ${a}${b ? ' | ' + b : ''}`, false);
-    ranges.forEach((r) => { r.readSide = mode === 'a4' ? r.from - 1 : (r.from - 1) >> 1; });
+    ranges.forEach((r) => { r.readSide = a4 ? r.from - 1 : (r.from - 1) >> 1; });
     return { html, htmlReading, pages: n, sides: sides.length, sheets: mode === 'booklet' ? sides.length / 2 : sides.length, mode, size, ranges };
   }
   const renderInstrument = (sections, meta, opts) => renderBook([{ sections, meta }], opts);
@@ -790,18 +805,21 @@
     return JSON.parse(new TextDecoder().decode(raw));
   }
   // One song as a string of digits, for the printed QR code (#i=<instrument>&q=<digits>): digits are what QR codes store most densely.
+  // The first digit is the format version. Printed codes can't be updated, so decodeSong must keep reading every version ever released.
+  const SONG_FORMAT = '1';   // 1 = deflate-raw JSON, as a number
   const PRINT_OPTS = ['collapse', 'notes', 'qr', 'maxFont', 'minFont', 'layout'];
   const songKey = (sg) => JSON.stringify([sg.text, sg.title, sg.artist, sg.base.shape, sg.base.capo, sg.base.key, sg.instruments.findIndex((i) => i.id === sg.ref),
     sg.instruments.map((i) => [i.name, i.chords ? 1 : 0, i.tuning, i.capo, i.shape])]);
   async function encodeSong(sg, opts) {
     const raw = new TextEncoder().encode(JSON.stringify([JSON.parse(songKey(sg)), PRINT_OPTS.map((k) => opts[k])]));
     const u8 = await pipeBytes(raw, new CompressionStream('deflate-raw'));
-    return BigInt('0x1' + Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('')).toString();   // the leading 1 keeps leading zeros
+    return SONG_FORMAT + BigInt('0x1' + Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('')).toString();   // the leading 1 keeps leading zeros
   }
   /** -> a snapshot like shareSnapshot()'s, holding that one song. */
   async function decodeSong(digits) {
     if (!/^\d+$/.test(digits)) throw new Error('unknown link format');
-    const hex = BigInt(digits).toString(16).slice(1);
+    if (digits[0] !== SONG_FORMAT) throw new Error('it needs a newer version of Bandsheet; reload the page');
+    const hex = BigInt(digits.slice(1)).toString(16).slice(1);
     const u8 = Uint8Array.from(hex.match(/../g) || [], (h) => parseInt(h, 16));
     const [[text, title, artist, shape, capo, key, ref, ins], opts] = JSON.parse(new TextDecoder().decode(await pipeBytes(u8, new DecompressionStream('deflate-raw'))));
     const instruments = ins.map(([name, chords, tuning, icapo, ishape], k) => ({ id: k + 1, name, chords: !!chords, tuning, capo: icapo, shape: ishape }));

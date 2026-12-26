@@ -25,13 +25,13 @@ Vocabulary: **shape** = the chord shapes being fingered (named like a key: "A sh
    In full screen, *Edit* goes to the editor.
 5. **Print…** (Ctrl/Cmd+P prints the same sheets). The view shows the paper settings to use in the print dialog.
    - **Layout**: *Booklet* (A4 landscape, two A5 pages per side, arranged for folding; print duplex, flip on the short edge), *Side by side*
-     (two pages per A4, no folding), *A4 portrait* (one page per A4), or *Auto* (booklet if 3+ pages, else side by side).
+     (two pages per A4, no folding), *A4 portrait* (one page per A4, in one or two columns), or *Auto* (booklet if 3+ pages, else side by side).
    - **View** switches the preview between the printed sheets and reading order. Printing is not affected.
    - **Max / min font**: text shrinks to fit the width, down to the minimum; longer lines wrap with their chords.
    - **QR code**: printed at the top right of each song's first page. See below.
 6. **Copy link** (top bar) copies a link holding all songs and settings; opening it replaces the songs in that browser, after asking. *Copy link* in
    full screen or jam mode opens that instrument directly. Links are snapshots, not live sync, and can get long (a warning shows from 8 KB).
-7. **Export / Import config** saves and loads everything as a `.json` file. **Report a bug** opens a GitHub form and downloads that file to attach.
+7. **Export / Import config** saves and loads everything as a `.json` file. **Report a bug** (footer) opens a GitHub form and downloads that file to attach.
    It contains your tab text, so leave out anything private.
 
 ## QR code

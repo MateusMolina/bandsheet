@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const T = require('../bandsheet.js');
 const QR = require('../qr.js');
+const FORMAT1 = '1142983127552903677504728644744361811493753060575990291210427379018366568624934413634778944773199504151751795949646421636273514050949973956740914233264174443692114074694349549712519437084199651231236510062128140339914417005313';
 
 const inst = (o) => Object.assign({ name: 'g', chords: true, tuning: 'standard', capo: '', shape: '' }, o);
 const segsOf = (r) => r.segs.map((g) => [g.c, g.t]);
@@ -419,6 +420,10 @@ test('a song survives the trip through its QR digits', async () => {
   assert.deepEqual([o.collapse, o.notes, o.maxFont, o.layout], [true, false, 9, 'flat']);
   assert.equal(T.parseHash('#i=guitar+1&q=' + digits).q, digits);
   await assert.rejects(T.decodeSong('abc'));
+  assert.equal(digits[0], '1');                                          // format version
+  await assert.rejects(T.decodeSong('2' + digits.slice(1)), /newer version/);
+  // a code printed with format 1 must open forever: never change this string
+  assert.equal((await T.decodeSong(FORMAT1)).songs[0].text, 'C  G\nhello world\n');
 });
 
 test('QR code: sized to the data, null when it does not fit; the song never runs into it', () => {
@@ -429,4 +434,21 @@ test('QR code: sized to the data, null when it does not fit; the song never runs
   const at = (n, q) => T.layout(T.applyInstrument(T.parse(line(n)), inst({}), 0), { title: 'T', artist: '', instName: 'g', desc: 'd', notes: [], qr: q }, 9.5, false, 7.5);
   assert.equal(at(4, qr).pages[0][0].y, at(4, null).pages[0][0].y);   // short lines sit beside the code
   assert.ok(at(22, qr).pages[0].filter((p) => p.row.kind === 'lyric')[0].y >= qr.n);   // long ones go below it
+});
+
+test('A4 portrait with two columns: both start below the title, the second clears the QR code, fewer pages than one column', () => {
+  const song = T.applyInstrument(T.parse('T\n\n' + '[Verse]\nC  G\nHello there my friend\nC  G\nHello again\n\n'.repeat(40)), inst({}), 0);
+  const qr = QR.encode('https://example.com/#q=', '1234567890'.repeat(150), 30);
+  const meta = { title: 'T', artist: '', instName: 'g', desc: 'd', notes: [], qr };
+  const one = T.renderInstrument(song, meta, { layout: 'a4' }), two = T.renderInstrument(song, meta, { layout: 'a4-2col' });
+  assert.equal(two.mode, 'a4-2col');
+  assert.ok(two.pages < one.pages);
+  assert.equal((two.html.match(/<section class="sheet a4">/g) || []).length, two.pages);
+  const count = (h) => (h.match(/Hello/g) || []).length;
+  assert.equal(count(two.html), count(one.html));   // nothing lost
+  // on the first page, text in the right-hand column starts below the code
+  const first = two.html.split('<section')[1];
+  const right = [...first.matchAll(/class="ln[^"]*" style="top:([\d.]+)pt[^"]*left:([\d.]+)pt/g)].filter((m) => +m[2] > 200).map((m) => +m[1]);
+  const top = +first.match(/class="qr" style="[^"]*top:([\d.]+)pt/)[1];
+  assert.ok(right.length && Math.min(...right) >= top + qr.n);
 });

@@ -73,6 +73,7 @@ Light the way back home (x2)
     jamA: null, jamB: null, jamFont: 15,
   };
   const cur = () => state.songs[state.cur];
+  const isPortrait = () => state.layout === 'a4' || state.layout === 'a4-2col';
   /** Which booklet an instrument card stands for: its (case-insensitive) name, shared by every song that has such an instrument. */
   const instKey = (i) => 'n:' + (i.name.trim() || 'instrument').toLowerCase();
 
@@ -357,7 +358,7 @@ Light the way back home (x2)
     $('sheets').innerHTML = results.map((x) => `<div class="grp" data-key="${esc(x.book.key)}"><div class="v-print">${x.r.html}</div><div class="v-read">${x.r.htmlReading || ''}</div></div>`).join('');
     document.body.dataset.view = state.view;
     // the paper orientation is fixed in the document, never toggled around print()
-    $('pageSize').textContent = state.layout === 'a4' ? '@page { size: A4 portrait; margin: 0; }' : '';
+    $('pageSize').textContent = isPortrait() ? '@page { size: A4 portrait; margin: 0; }' : '';
     $('view').value = state.view;
     $('sheets').querySelectorAll('.grp').forEach((g, k) => {
       const active = g.dataset.key === state.activeKey;
@@ -390,11 +391,11 @@ Light the way back home (x2)
       const pg = `${act.r.pages} page${act.r.pages === 1 ? '' : 's'}`;
       const out = act.r.mode === 'booklet'
         ? `booklet, ${act.r.sheets} sheet${act.r.sheets === 1 ? '' : 's'}`
-        : act.r.mode === 'a4' ? 'A4 portrait' : 'side by side';
+        : act.r.mode === 'a4' ? 'A4 portrait' : act.r.mode === 'a4-2col' ? 'A4 portrait, 2 columns' : 'side by side';
       $('info').textContent = `${pg} · ${out} · ${act.r.size.toFixed(1)}pt${warn}`;
     }
     const printed = state.printAll ? results : act ? [act] : [];
-    $('printhint').innerHTML = `Print on A4 <b>${state.layout === 'a4' ? 'portrait' : 'landscape'}</b>, scale 100%, no margins, no headers or footers.` +
+    $('printhint').innerHTML = `Print on A4 <b>${isPortrait() ? 'portrait' : 'landscape'}</b>, scale 100%, no margins, no headers or footers.` +
       (printed.some((x) => x.r.mode === 'booklet') ? ' Booklets: <b>duplex, flip on the short edge</b>, then fold.' : '');
     // songs whose link does not fit a QR code
     const noQr = [...new Set(printed.flatMap((x) => x.items).filter((it) => {
@@ -453,7 +454,7 @@ Light the way back home (x2)
   function fitPreview() {
     const avail = $('pmain').clientWidth - 24;   // minus its padding; 0 while the print view is closed
     if (avail <= 0) return;
-    const w = (state.layout === 'a4' ? 595.28 : 841.89) * (96 / 72);
+    const w = (isPortrait() ? 595.28 : 841.89) * (96 / 72);
     $('sheets').style.zoom = Math.min(1, avail / w).toFixed(3);
   }
   window.addEventListener('resize', fitPreview);
@@ -820,9 +821,9 @@ Light the way back home (x2)
   const inlineFont = (d) => { state.jamFont = Math.max(10, Math.min(40, state.jamFont + d)); save(); render(); };
   $('ipMinus').addEventListener('click', () => inlineFont(-1));
   $('ipPlus').addEventListener('click', () => inlineFont(1));
-  // the fixed instrument bar must not cover the page: reserve its height
-  const reserveBar = () => document.documentElement.style.setProperty('--bb', $('cardrow').offsetHeight + 'px');
-  new ResizeObserver(reserveBar).observe($('cardrow'));
+  // the fixed bottom bar must not cover the page: reserve its height
+  const reserveBar = () => document.documentElement.style.setProperty('--bb', $('dock').offsetHeight + 'px');
+  new ResizeObserver(reserveBar).observe($('dock'));
   window.addEventListener('resize', placePopover);
   // a new width (rotating a phone, resizing the window) means new line breaks
   let rwTimer;
