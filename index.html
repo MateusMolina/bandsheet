@@ -14,12 +14,11 @@
   }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
-  header { padding: 12px 20px; display: flex; gap: 14px; align-items: baseline; border-bottom: 1px solid var(--line); background: var(--panel); }
+  header { padding: 12px 20px; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: baseline; border-bottom: 1px solid var(--line); background: var(--panel); }
   header h1 { margin: 0; font-size: 16px; }
-  header span { color: var(--mute); font-size: 13px; }
   header .small { padding: 3px 9px; font-size: 12px; }
-  header a.small { color: var(--mute); text-decoration: underline; margin-left: auto; }
-  header a.small + button { margin-left: 0; }
+  header h1 { margin-right: auto; }
+  header a.small { color: var(--mute); text-decoration: underline; }
   /* setlist: one tab per song; the selected tab joins the editor below it. Click a tab to edit that song. */
   #songrow { display: flex; gap: 6px; align-items: flex-end; padding: 12px 20px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
   #songs { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-end; }
@@ -130,6 +129,7 @@
   .pn { bottom: 17pt; }
   .hd { display: flex; align-items: center; gap: 4pt; font-family: Helvetica, Arial, sans-serif; color: #000; white-space: nowrap; }
   .hd i { flex: 1; border-top: .4pt solid #999; }
+  .qr { fill: #000; }
   .fold { position: absolute; left: 420.945pt; top: 0; bottom: 0; border-left: .4pt dashed #999; }
 
   /* ── print view: options + preview of the printed sheets ── */
@@ -234,23 +234,23 @@
 <style id="pageSize"></style>
 </head>
 <body>
-<header><h1>Bandsheet</h1><span>One setlist, a part for every player: set each instrument against the tab, then share a link or print booklets</span>
-  <button id="exportCfg" type="button" class="small" title="Download everything (settings, tabs, instruments) as a .json file, e.g. to attach to a bug report">Export config</button>
-  <button id="importCfg" type="button" class="small" title="Load a config file exported from this app">Import config</button>
-  <a id="reportBug" class="small" href="https://github.com/MateusMolina/bandsheet/issues/new?template=bug_report.yml" target="_blank" rel="noopener" title="Opens a bug report on GitHub and downloads your config (the tabs and setup) to attach to it">Report a bug</a>
-  <button id="shareLink" type="button" class="small" title="Copy a link that contains everything (tabs, instruments, options). Open it anywhere; nothing is uploaded">Copy link</button>
+<header><h1>Bandsheet</h1>
+  <button id="exportCfg" type="button" class="small" title="Save all songs and settings as a file">Export config</button>
+  <button id="importCfg" type="button" class="small" title="Load an exported config">Import config</button>
+  <a id="reportBug" class="small" href="https://github.com/MateusMolina/bandsheet/issues/new?template=bug_report.yml" target="_blank" rel="noopener" title="Opens GitHub and downloads your config to attach">Report a bug</a>
+  <button id="shareLink" type="button" class="small" title="Copy a link that holds all songs and settings. Nothing is uploaded">Copy link</button>
   <input type="file" id="importFile" accept=".json,application/json" hidden>
 </header>
 <div id="songrow" aria-label="Setlist">
   <div id="songs"></div>
-  <button id="addSong" type="button" class="addsong" title="Add a song; it starts with this song's instruments">+ Song</button>
+  <button id="addSong" type="button" class="addsong" title="Add a song with the same instruments">+ Song</button>
 </div>
 <main>
   <div id="controls">
     <section class="box">
-      <h2 id="baseHead">Baseline tab</h2>
-      <textarea id="src" spellcheck="false" placeholder="Paste a chord sheet / tab here (chords over lyrics, [Verse] headers, ChordPro, ASCII tab…)"></textarea>
-      <div class="toolbar"><button id="expandEdit" type="button" title="Open a large editor with a live preview, a per-line view of how the tab is read, and cleanup tools">⤢ Edit larger</button><button id="example" type="button">Load example</button><button id="clear" type="button">Clear</button></div>
+      <h2 id="baseHead">Tab</h2>
+      <textarea id="src" spellcheck="false" placeholder="Paste a tab or chord sheet"></textarea>
+      <div class="toolbar"><button id="expandEdit" type="button" title="Full-screen editor with preview and cleanup tools">⤢ Edit larger</button><button id="example" type="button">Load example</button><button id="clear" type="button">Clear</button></div>
       <div class="two">
         <label>Title <input type="text" id="title"></label>
         <label>Artist <input type="text" id="artist"></label>
@@ -260,8 +260,7 @@
         <label>Capo <input type="number" id="baseCapo" min="0" max="12" value="0"></label>
         <label>Key <select id="baseKey"></select></label>
       </div>
-      <div class="hint"><b>Shape</b>: the chord shapes as printed in the tab. <b>Key</b>: how the song sounds = shape + capo.
-        Set the capo (key is computed) or set the key (capo is computed). <span id="baseNote"></span></div>
+      <div class="hint">Set the capo or the key; the other follows. <span id="baseNote"></span></div>
     </section>
   </div>
   <div>
@@ -269,27 +268,27 @@
       <div class="info" id="info"></div>
       <button id="ipMinus" type="button" class="small" aria-label="Smaller text">A−</button>
       <button id="ipPlus" type="button" class="small" aria-label="Larger text">A+</button>
-      <button id="ipFull" type="button" title="Show only this instrument, filling the screen (Esc to come back)">⤢ Full screen</button>
-      <button id="jamOpen" type="button" title="Show two instruments side by side, scrolling together">Jam mode</button>
-      <button id="printOpen" class="primary" type="button" title="Choose layout and font size, preview the sheets and print or save a PDF">Print…</button>
+      <button id="ipFull" type="button" title="Show only this instrument (Esc closes)">⤢ Full screen</button>
+      <button id="jamOpen" type="button" title="Two instruments side by side">Jam mode</button>
+      <button id="printOpen" class="primary" type="button">Print…</button>
     </div>
     <div id="stage" hidden><div class="jtitle" id="ipTitle"></div><div class="jscroll" id="ipScroll"></div></div>
-    <div id="empty">Paste a tab on the left to get started.</div>
+    <div id="empty">Paste a tab to start.</div>
   </div>
 </main>
 <div id="cardrow" aria-label="Instruments">
   <div id="insts"></div>
   <div id="ghosts"></div>
-  <button id="addInst" type="button" title="Add an instrument to this song">+ Instrument</button>
+  <button id="addInst" type="button" title="Add an instrument">+ Instrument</button>
 </div>
 <div id="printview" hidden>
   <div class="pbar">
     <b>Print</b>
     <select id="pvInst" aria-label="Instrument to print"></select>
     <select id="pvSong" aria-label="Jump to song" hidden></select>
-    <label class="allchk" title="Preview only. Printing is always as the sheets are shown under 'Printed sheets'.">View
+    <label class="allchk" title="Changes the preview only">View
       <select id="view" style="width:auto"><option value="sheets">Printed sheets</option><option value="read">Reading order</option></select></label>
-    <label class="allchk"><input type="checkbox" id="printAll"> all instruments in one PDF</label>
+    <label class="allchk"><input type="checkbox" id="printAll"> All instruments</label>
     <span class="pinfo" id="pvInfo"></span>
     <span class="sp"></span>
     <button id="printOne" class="primary" type="button">Print / save PDF</button>
@@ -299,44 +298,45 @@
     <aside class="pside">
     <section class="box opts" id="pvOpts">
       <h2>Options</h2>
-      <label><input type="checkbox" id="collapse"> Print repeated sections once ("as Chorus above")</label>
-      <label><input type="checkbox" id="notes" checked> Show remarks from the source (capo hints…)</label>
+      <label><input type="checkbox" id="collapse"> Print repeated sections once</label>
+      <label><input type="checkbox" id="notes" checked> Notes from the tab</label>
+      <label><input type="checkbox" id="qr" checked> QR code</label>
+      <div class="hint" id="qrnote" style="margin:0 0 6px"></div>
       <label>Layout
         <select id="layout">
-          <option value="auto">Auto — booklet for 3+ pages, plain side-by-side for 1–2</option>
-          <option value="booklet">Always booklet (folded, saddle-stitch)</option>
-          <option value="flat">Always plain pages side by side (no folding)</option>
-          <option value="a4">A4 portrait — one page per sheet (no folding)</option>
+          <option value="auto">Auto: booklet if 3+ pages</option>
+          <option value="booklet">Booklet: folded A4</option>
+          <option value="flat">Side by side: 2 per A4</option>
+          <option value="a4">A4 portrait: 1 per A4</option>
         </select></label>
       <div class="two">
-        <label>Max font size (pt) <input type="number" id="maxFont" min="6" max="14" step="0.5" value="9.5"></label>
-        <label title="The text is sized so most lines fit the page width, but never smaller than this: wider lines wrap instead. Raise it for readability (e.g. a song with very long lines), lower it to squeeze more onto a page.">Min font size (pt) <input type="number" id="minFont" min="5" max="14" step="0.5" value="7.5"></label>
+        <label>Max font (pt) <input type="number" id="maxFont" min="6" max="14" step="0.5" value="9.5"></label>
+        <label>Min font (pt) <input type="number" id="minFont" min="5" max="14" step="0.5" value="7.5"></label>
       </div>
-      <div class="hint">Text is sized to fit the width, between min and max; lines that don't fit at the minimum wrap.</div>
+      <div class="hint">Text shrinks to fit the width, down to the minimum; longer lines wrap.</div>
     </section>
     </aside>
     <div class="pmain" id="pmain">
-      <div id="foldnote" class="hint" hidden>Booklet sheets are shown the way they print: imposed for folding, so a sheet's pages are not in reading order
-        (e.g. <b>pages 4 | 1</b> on the front of sheet 1; page 4 is the back cover). Switch <b>View</b> to <i>Reading order</i> to see the pages as a book.</div>
+      <div id="foldnote" class="hint" hidden>Pages are arranged for folding. Set <b>View</b> to <i>Reading order</i> to read them in sequence.</div>
       <div id="sheets"></div>
-      <div class="hint noprint">Print: paper A4 <b>landscape</b>, scale 100%, margins none, headers/footers off. Booklets: <b>duplex, flip on the short edge</b>, fold along the dashed line. For the <i>A4 portrait</i> layout choose paper A4 <b>portrait</b> (the page asks for it) and print one-sided or duplex, no folding. "Save as PDF" in the print dialog gives you a file.</div>
+      <div class="hint noprint" id="printhint"></div>
     </div>
   </div>
 </div>
 <div id="editor" hidden>
   <div class="ebar">
     <b id="etitle">Edit tab</b>
-    <button type="button" id="toolOdd" data-tool="odd" title="Remove zero-width spaces, BOMs and other characters you can't see; turn odd spaces into plain spaces">Clean invisible characters</button>
-    <button type="button" data-tool="trim" title="Remove spaces at the end of every line">Trim line ends</button>
-    <button type="button" data-tool="blank" title="Collapse runs of blank lines to one, and drop blank lines at the start and end">Collapse blank lines</button>
-    <button type="button" data-tool="dedent" title="Remove the indent shared by all lines (columns stay aligned)">Remove common indent</button>
+    <button type="button" id="toolOdd" data-tool="odd" title="Remove hidden characters that web pages add to copied text">Clean invisible characters</button>
+    <button type="button" data-tool="trim" title="Remove spaces at line ends">Trim line ends</button>
+    <button type="button" data-tool="blank" title="Keep at most one blank line in a row">Collapse blank lines</button>
+    <button type="button" data-tool="dedent" title="Remove the indent shared by all lines">Remove common indent</button>
     <span class="estatus" id="estatus"></span>
     <span class="sp"></span>
     <label class="allchk"><input type="checkbox" id="ePrevOn" checked> Preview</label>
     <select id="ePrevInst" aria-label="Preview instrument"></select>
-    <button type="button" id="editorClose">Done ✕</button>
+    <button type="button" id="editorClose">Close ✕</button>
   </div>
-  <div id="elegend">Left column = how each line is read: <b>H</b> section header · <b>C</b> chords · <b>L</b> lyrics · <b>T</b> tab · <b>M</b> note/metadata · <b>·</b> blank · <b style="color:var(--bad)">⚠</b> contains invisible characters. If a line is not read the way you expect, fix it here.</div>
+  <div id="elegend">Lines are read as: <b>H</b> header · <b>C</b> chords · <b>L</b> lyrics · <b>T</b> tab · <b>M</b> note · <b>·</b> blank · <b style="color:var(--bad)">⚠</b> invisible characters</div>
   <div class="ebody" id="ebody">
     <div class="ewrap"><div class="egut" id="egut"></div><textarea id="etext" wrap="off" spellcheck="false"></textarea></div>
     <div class="eprev" id="eprev"></div>
@@ -351,14 +351,15 @@
     <span class="sp"></span>
     <button id="jamMinus" type="button" aria-label="Smaller text">A−</button>
     <button id="jamPlus" type="button" aria-label="Larger text">A+</button>
-    <button id="jamClose" type="button"><span class="jonly">Close ✕</span><span class="ronly">Back</span></button>
+    <button id="jamClose" type="button"><span class="jonly">Close ✕</span><span class="ronly">Edit</span></button>
   </div>
   <div class="jpanes">
     <div class="jpane"><div class="jtitle" id="jtA"></div><div class="jscroll" id="jsA"></div></div>
     <div class="jpane"><div class="jtitle" id="jtB"></div><div class="jscroll" id="jsB"></div></div>
   </div>
 </div>
-<script src="bandsheet.js?v=798ec17e11"></script>
-<script src="app.js?v=c16459a8f2"></script>
+<script src="bandsheet.js?v=25a350ccc6"></script>
+<script src="qr.js?v=be74ee0a4e"></script>
+<script src="app.js?v=3ff0803f67"></script>
 </body>
 </html>

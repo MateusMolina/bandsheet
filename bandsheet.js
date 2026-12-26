@@ -392,7 +392,7 @@
   }
 
   function describe(inst, r, base) {
-    if (!inst.chords) return `lyrics only · sings in ${base.keyText}`;
+    if (!inst.chords) return `lyrics only · key ${base.keyText}`;
     const parts = [];
     try {
       const t = parseTuning(inst.tuning || 'standard');
@@ -402,8 +402,8 @@
       parts.push(x);
     } catch (e) { /* invalid tuning: omit */ }
     parts.push(r.capo ? `capo ${r.capo}` : 'no capo');
-    parts.push(r.shift ? `${r.shape} shapes (tab's ${base.shape} played as ${r.shape})` : `${r.shape} shapes (as written)`);
-    parts.push(r.interval ? `sounds in ${r.keyText}: ${r.intervalText.replace('the ' + r.against, 'the ' + r.against + ' ' + r.againstText)}` : `key ${r.keyText}${r.against === 'reference key' ? ' (the reference key)' : ''}`);
+    parts.push(r.shift ? `${r.shape} shapes (tab: ${base.shape})` : `${r.shape} shapes`);
+    parts.push(r.interval ? `key ${r.keyText}: ${r.intervalText.replace('the ' + r.against, 'the ' + r.against + ' ' + r.againstText)}` : `key ${r.keyText}${r.against === 'reference key' ? ' (the reference key)' : ''}`);
     return parts.join(' · ');
   }
 
@@ -544,6 +544,10 @@
     return Math.max(ws[Math.min(ws.length - 1, Math.floor(ws.length * 0.97))], 1);
   }
 
+  // QR code in the top right corner of a song's first page: 1pt (0.35 mm) per module, up to 48 mm wide
+  const QR_MODULE = 1, QR_GAP = 8, QR_MAX_VERSION = 30;
+  const rowCols = (r) => (r.kind === 'chords' ? Math.max(0, ...r.segs.map((g) => g.c + g.t.length)) : r.kind === 'gap' ? 0 : r.text.length);
+
   function wrapWords(text, maxChars) {
     const out = [];
     let cur = '';
@@ -555,10 +559,13 @@
     return out;
   }
 
-  function titleBlock(title, artist, instName, desc, notes) {
+  /** width: the room left of the QR code, or 0 without one. */
+  function titleBlock(title, artist, instName, desc, notes, width) {
+    const wrap = (text, size) => (width ? wrapWords(text, Math.floor(width / (0.6 * size))) : [text]);
+    const CONTENT_W = width || GEO_A5.cw;
     const lines = [
-      { text: title, cls: 'tt', size: 15, adv: 18 },
-      { text: (artist ? artist + ' — ' : '') + instName, cls: 'st', size: 9.5, adv: 12 },
+      ...wrap(title, 15).map((text) => ({ text, cls: 'tt', size: 15, adv: 18 })),
+      ...wrap((artist ? artist + ' — ' : '') + instName, 9.5).map((text) => ({ text, cls: 'st', size: 9.5, adv: 12 })),
     ];
     for (const part of wrapWords(desc, Math.floor(CONTENT_W / (0.5 * 7.5)))) lines.push({ text: part, cls: 'ds', size: 7.5, adv: 10 });
     for (const n of notes) for (const part of wrapWords(n, Math.floor(CONTENT_W / (0.5 * 7.5)))) lines.push({ text: part, cls: 'nt', size: 7.5, adv: 9.5 });
@@ -603,9 +610,14 @@
     const run = (sz) => {
       const cols = Math.floor(CONTENT_W / (0.6 * sz));
       const lh = sz * 1.22;
-      const tb = titleBlock(meta.title, meta.artist, meta.instName, meta.desc, meta.notes);
+      const q = meta.qr ? meta.qr.n * QR_MODULE : 0, room = q ? CONTENT_W - q - QR_GAP : 0;
+      const tb = titleBlock(meta.title, meta.artist, meta.instName, meta.desc, meta.notes, room);
       const tbH = tb.reduce((a, l) => a + l.adv, 0) + 4;
-      return { pages: paginate(sections, tbH, lh, cols, geo.ph - TOP - BOTTOM), size: sz, lh, tb };
+      // The song starts right under the title, beside the QR code, if its first lines are short enough; else it moves down until none hits the code.
+      for (let y = tbH; ; y += lh / 2) {
+        const pages = paginate(sections, y, lh, cols, geo.ph - TOP - BOTTOM);
+        if (!q || y >= q + QR_GAP || !pages[0].some((p) => p.y < q + QR_GAP && rowCols(p.row) * 0.6 * sz > room)) return { pages, size: sz, lh, tb };
+      }
     };
     let res = run(size0);
     if (fit && res.pages.length % 4 === 1 && res.pages.length > 1) { // pull a lone stray page back onto the sheet
@@ -644,6 +656,8 @@
     const right = single ? A4_M : odd ? OUTER : INNER;
     const sz = L.size, lh = L.lh;
     let h = '';
+    const q = localNo === 1 && meta.qr ? meta.qr.n * QR_MODULE : 0;
+    if (q) h += `<svg class="qr" style="right:${f(right)}pt;top:${f(TOP)}pt;width:${f(q)}pt;height:${f(q)}pt" viewBox="0 0 ${meta.qr.n} ${meta.qr.n}" shape-rendering="crispEdges"><path d="${meta.qr.path}"/></svg>`;
     if (localNo === 1) {
       let y = TOP;
       for (const l of L.tb) { h += `<div class="${l.cls}" style="left:${f(left)}pt;top:${f(y)}pt;font-size:${l.size}pt">${esc(l.text)}</div>`; y += l.adv; }
@@ -659,7 +673,7 @@
         h += `<div class="ln" style="${common};left:${f(left)}pt">` +
           r.segs.map((g) => `<span class="${g.ch ? 'ch' : 'fl'}" style="left:${g.c}ch">${esc(g.t)}</span>`).join('') + '</div>';
       } else if (r.kind === 'header') {
-        h += `<div class="hd" style="top:${top}pt;left:${f(left)}pt;right:${f(right)}pt;font-size:${f(sz * 0.95)}pt;line-height:${f(lh)}pt"><b>${esc(r.text.toUpperCase())}</b><i></i></div>`;
+        h += `<div class="hd" style="top:${top}pt;left:${f(left)}pt;right:${f(right + (q && p.y < q + QR_GAP ? q + QR_GAP : 0))}pt;font-size:${f(sz * 0.95)}pt;line-height:${f(lh)}pt"><b>${esc(r.text.toUpperCase())}</b><i></i></div>`;
       } else {
         const cls = r.kind === 'note' ? 'nl' : 'tx';
         h += `<div class="ln ${cls}" style="${common};left:${f(left)}pt">${esc(r.text)}</div>`;
@@ -761,7 +775,7 @@
   /** The part of the app state worth sharing: songs (tabs, key/capo, instruments) and the print options; not UI state. */
   function shareSnapshot(st) {
     const o = { songs: st.songs.map((sg) => ({ text: sg.text, title: sg.title, artist: sg.artist, base: sg.base, ref: sg.ref, instruments: sg.instruments })) };
-    for (const k of ['cur', 'collapse', 'notes', 'maxFont', 'minFont', 'layout', 'printAll', 'view']) o[k] = st[k];
+    for (const k of ['cur', 'collapse', 'notes', 'qr', 'maxFont', 'minFont', 'layout', 'printAll', 'view']) o[k] = st[k];
     return o;
   }
   async function encodeShare(obj) {
@@ -775,10 +789,30 @@
     if (!raw) throw new Error('unknown link format');
     return JSON.parse(new TextDecoder().decode(raw));
   }
-  /** '#s=…&v=read&n=0&i=vox' -> { s, v, n, i } (missing parts are null). */
+  // One song as a string of digits, for the printed QR code (#i=<instrument>&q=<digits>): digits are what QR codes store most densely.
+  const PRINT_OPTS = ['collapse', 'notes', 'qr', 'maxFont', 'minFont', 'layout'];
+  const songKey = (sg) => JSON.stringify([sg.text, sg.title, sg.artist, sg.base.shape, sg.base.capo, sg.base.key, sg.instruments.findIndex((i) => i.id === sg.ref),
+    sg.instruments.map((i) => [i.name, i.chords ? 1 : 0, i.tuning, i.capo, i.shape])]);
+  async function encodeSong(sg, opts) {
+    const raw = new TextEncoder().encode(JSON.stringify([JSON.parse(songKey(sg)), PRINT_OPTS.map((k) => opts[k])]));
+    const u8 = await pipeBytes(raw, new CompressionStream('deflate-raw'));
+    return BigInt('0x1' + Array.from(u8, (b) => b.toString(16).padStart(2, '0')).join('')).toString();   // the leading 1 keeps leading zeros
+  }
+  /** -> a snapshot like shareSnapshot()'s, holding that one song. */
+  async function decodeSong(digits) {
+    if (!/^\d+$/.test(digits)) throw new Error('unknown link format');
+    const hex = BigInt(digits).toString(16).slice(1);
+    const u8 = Uint8Array.from(hex.match(/../g) || [], (h) => parseInt(h, 16));
+    const [[text, title, artist, shape, capo, key, ref, ins], opts] = JSON.parse(new TextDecoder().decode(await pipeBytes(u8, new DecompressionStream('deflate-raw'))));
+    const instruments = ins.map(([name, chords, tuning, icapo, ishape], k) => ({ id: k + 1, name, chords: !!chords, tuning, capo: icapo, shape: ishape }));
+    const o = { songs: [{ text, title, artist, base: { shape, capo, key }, ref: ref < 0 ? null : ref + 1, instruments }] };
+    PRINT_OPTS.forEach((k, n) => { if (opts[n] !== null && opts[n] !== undefined) o[k] = opts[n]; });
+    return o;
+  }
+  /** '#s=…&v=read&n=0&i=vox' -> { s, v, n, i, q } (missing parts are null). */
   function parseHash(hash) {
     const q = new URLSearchParams(String(hash || '').replace(/^#/, ''));
-    return { s: q.get('s'), v: q.get('v'), n: q.has('n') ? +q.get('n') || 0 : null, i: q.get('i') };
+    return { s: q.get('s'), v: q.get('v'), n: q.has('n') ? +q.get('n') || 0 : null, i: q.get('i'), q: q.get('q') };
   }
   function buildHash({ s, v, n, i }) {
     const q = new URLSearchParams();
@@ -794,7 +828,7 @@
     parse, chordSegments, lineKinds, countOdd, stripInvisible, detectKey, applyInstrument, resolveBaseline, resolveWithReference, resolveInstrument, describe,
     // layout / output
     bookletOrder, flatOrder, renderInstrument, renderBook, jamHtml,
-    shareSnapshot, encodeShare, decodeShare, parseHash, buildHash, layout, constants: { SHEET_W, SHEET_H, PW, PH, MAX_SIZE, A4_W, A4_H },
+    shareSnapshot, encodeShare, decodeShare, songKey, encodeSong, decodeSong, parseHash, buildHash, layout, constants: { QR_MAX_VERSION, SHEET_W, SHEET_H, PW, PH, MAX_SIZE, A4_W, A4_H },
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Bandsheet = api;

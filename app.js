@@ -1,6 +1,7 @@
 (function () {
   'use strict';
-  const T = window.Bandsheet;
+  const T = window.Bandsheet, QR = window.BandsheetQR;
+  const SITE = 'https://pub.mmolina.me/bandsheet/';   // where printed QR codes point when the app runs from a local file
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   const STORE = 'tabsprint.v1';   // the app used to be called tabsprint; the key stays so saved songs survive the rename
@@ -60,13 +61,13 @@ Light the way back home (x2)
   const newSong = (instruments) => ({
     id: nextSong++, text: '', title: '', artist: '',
     base: { shape: '', capo: 0, key: '' }, // the tab: shape ('' = detect) + capo -> key, or key -> capo
-    ref: null,                             // id of the reference instrument, whose shape/capo set the song key (null = the baseline does)
+    ref: null,                             // id of the reference instrument, whose shape/capo set the song key (null = the tab does)
     instruments: instruments || [newGuitar('guitar')],
   });
 
   const state = {
     songs: [newSong()], cur: 0, activeKey: null,
-    collapse: false, notes: true, maxFont: 9.5, minFont: 7.5, layout: 'auto', printAll: false,
+    collapse: false, notes: true, qr: true, maxFont: 9.5, minFont: 7.5, layout: 'auto', printAll: false,
     editorPreview: true,       // the large editor shows a live preview next to the text
     view: 'sheets',            // preview only: 'sheets' = as printed (booklets imposed for folding), 'read' = pages in reading order
     jamA: null, jamB: null, jamFont: 15,
@@ -91,7 +92,7 @@ Light the way back home (x2)
       songs = [{ text: s.text, title: s.title, artist: s.artist, base: s.base, instruments: s.instruments, baseKey: s.baseKey }];
       if (s.active) state.activeKey = 'i' + s.active;
     } else return false;
-    for (const k of ['collapse', 'notes', 'maxFont', 'minFont', 'layout', 'printAll', 'view', 'editorPreview', 'jamA', 'jamB', 'jamFont', 'activeKey']) if (k in s) state[k] = s[k];
+    for (const k of ['collapse', 'notes', 'qr', 'maxFont', 'minFont', 'layout', 'printAll', 'view', 'editorPreview', 'jamA', 'jamB', 'jamFont', 'activeKey']) if (k in s) state[k] = s[k];
     state.songs = songs.map((sg, n) => {
       const base = Object.assign({ shape: '', capo: 0, key: '' }, sg.base || {});
       if (sg.baseKey) base.shape = sg.baseKey;
@@ -129,12 +130,12 @@ Light the way back home (x2)
         <span class="cpg" data-pages></span></div>
       <div class="csum" data-sum></div>
       <div class="cbody">
-        <label class="chk"><input type="checkbox" data-f="lyricsOnly"${i.chords ? '' : ' checked'}> Lyrics only (strip chords)</label>
-        <label class="chk" title="Play the song in another key: this instrument's shape and capo set the reference key, and the other instruments follow it. The song key (the tab's own) does not change."><input type="checkbox" data-f="isRef"${cur().ref === i.id ? ' checked' : ''}> Reference: the others follow its key</label>
+        <label class="chk"><input type="checkbox" data-f="lyricsOnly"${i.chords ? '' : ' checked'}> Lyrics only</label>
+        <label class="chk" title="Play the song in another key: the other instruments follow this one's key. The song key does not change."><input type="checkbox" data-f="isRef"${cur().ref === i.id ? ' checked' : ''}> Reference: others follow its key</label>
         <div class="grid" data-chordfields>
           <label>Tuning <select data-f="tuningSel">${tuningOptions(i.tuning)}</select></label>
-          <label>Capo <input type="number" min="0" max="12" data-f="capo" value="${i.capo}" title="Leave empty for auto: computed so the instrument sounds in the song key"></label>
-          <label class="full" data-customwrap style="${custom ? '' : 'display:none'}">Tuning notes, low→high
+          <label>Capo <input type="number" min="0" max="12" data-f="capo" value="${i.capo}" title="Empty = auto"></label>
+          <label class="full" data-customwrap style="${custom ? '' : 'display:none'}">Notes, low to high
             <input type="text" data-f="tuningCustom" value="${custom ? esc(i.tuning) : ''}" placeholder="B-E-A-D-F#-B"></label>
           <label class="full">Shape
             <select data-f="shape">${noteOptions(i.shape, 'Auto')}</select></label>
@@ -247,11 +248,33 @@ Light the way back home (x2)
     return { song, s, det, base, target, res, refId: ref ? ref.id : null, meta: { title: song.title || s.title || 'Untitled', artist: song.artist || s.artist || '' } };
   }
   const setup = () => infoOf(cur());   // the song being edited (used by jam mode too)
+  // ── QR code on the printed pages: a link holding just that song, opening that instrument ──
+  const qrDigits = new Map();   // song id -> { key, digits }
+  const qrCodes = new Map();    // link -> code
+  function qrOf(song, inst) {
+    if (!state.qr || !song.text.trim() || typeof CompressionStream === 'undefined') return null;
+    const key = T.songKey(song) + JSON.stringify([state.collapse, state.notes, state.maxFont, state.minFont, state.layout]);
+    const c = qrDigits.get(song.id);
+    if (!c || c.key !== key) {   // compressing is asynchronous: leave the code out for now and render again when it is ready
+      const mine = { key, digits: null };
+      qrDigits.set(song.id, mine);
+      T.encodeSong(song, state).then((d) => { mine.digits = d; if (qrDigits.get(song.id) === mine) update(); });
+      return null;
+    }
+    if (!c.digits) return null;
+    const local = !/^https?:$/.test(location.protocol) || /^(localhost|127\.|\[::1\])/.test(location.hostname);
+    const link = (local ? SITE : location.origin + location.pathname) + '#' + new URLSearchParams({ i: inst.name.trim() }) + '&q=';
+    if (!qrCodes.has(link + c.digits)) {
+      if (qrCodes.size > 200) qrCodes.clear();
+      qrCodes.set(link + c.digits, QR.encode(link, c.digits, T.constants.QR_MAX_VERSION));
+    }
+    return qrCodes.get(link + c.digits);
+  }
   const partOf = (info, inst) => {
     const r0 = info.res.get(inst.id);
     return {
       sections: T.applyInstrument(info.s, inst, r0.shift, state.collapse),
-      meta: { title: info.meta.title, artist: info.meta.artist, instName: inst.name.trim() || 'instrument',
+      meta: { qr: qrOf(info.song, inst), title: info.meta.title, artist: info.meta.artist, instName: inst.name.trim() || 'instrument',
               desc: T.describe(inst, r0, info.base), notes: state.notes ? info.s.notes : [] },
     };
   };
@@ -269,17 +292,17 @@ Light the way back home (x2)
     const infos = state.songs.map((sg) => (sg === song ? mine : infoOf(sg)));
 
     // mode chrome
-    $('baseHead').textContent = multi ? `Song ${state.cur + 1} — baseline tab` : 'Baseline tab';
+    $('baseHead').textContent = multi ? `Song ${state.cur + 1} tab` : 'Tab';
 
     // baseline controls: shape + capo -> key, or key -> capo
-    $('baseShape').innerHTML = noteOptions(song.base.shape, `Auto${det ? ` (detected: ${det.name}${det.minor ? ' minor' : ''})` : ''}`);
-    $('baseKey').innerHTML = noteOptions(song.base.key, `Computed (${base.keyText})`);
+    $('baseShape').innerHTML = noteOptions(song.base.shape, `Auto${det ? ` (${det.name}${det.minor ? 'm' : ''})` : ''}`);
+    $('baseKey').innerHTML = noteOptions(song.base.key, `Auto (${base.keyText})`);
     const bc = $('baseCapo');
     bc.disabled = !!song.base.key; // capo is derived when the key is given directly
     setVal(bc, base.capo);
     $('baseNote').textContent = song.base.key
-      ? `Song sounds in ${base.keyText}; the tab's ${base.shape} shapes then need capo ${base.capo}.`
-      : `${base.shape} shapes${base.capo ? ` with capo ${base.capo}` : ' with no capo'} sound in ${base.keyText}.`;
+      ? `${base.shape} shapes need capo ${base.capo} for key ${base.keyText}.`
+      : `${base.shape} shapes + ${base.capo ? `capo ${base.capo}` : 'no capo'} = key ${base.keyText}.`;
     $('title').placeholder = s.title || 'Untitled';
     $('artist').placeholder = s.artist || '';
 
@@ -296,17 +319,17 @@ Light the way back home (x2)
       const shapeEl = card.querySelector('[data-f=shape]');
       if (i.chords) {
         const isRef = i.id === mine.refId;   // the reference defaults to the tab's own shape and capo
-        shapeEl.options[0].textContent = isRef ? `As in the tab (${base.shape})` : `Auto (${T.resolveInstrument(Object.assign({}, i, { shape: '' }), mine.target).shape})`;
+        shapeEl.options[0].textContent = isRef ? `Tab (${base.shape})` : `Auto (${T.resolveInstrument(Object.assign({}, i, { shape: '' }), mine.target).shape})`;
         setVal(capoEl, i.capo);
         capoEl.placeholder = isRef ? `tab ${r0.capo}` : r0.capoAuto ? `auto ${r0.capo}` : '';
       }
       card.querySelector('[data-sum]').textContent = (i.id === mine.refId ? '★ ' : '') + (!i.chords ? 'lyrics only'
         : `${r0.shape} shapes${r0.capo ? ' · capo ' + r0.capo : ''}${r0.interval ? ' · ' + r0.keyText : ''}`);
-      if (!i.chords) ro.innerHTML = `Lyrics only — chords and tab are left out. Sings in <b>${esc(r0.keyText)}</b>${r0.against === 'reference key' ? ' (the reference key)' : ''}.`;
-      else if (bad) ro.textContent = 'Unrecognised tuning — use notes like B-E-A-D-F#-B.';
-      else ro.innerHTML = `<b>${esc(r0.shape)}</b> shapes${r0.capo ? ` + capo <b>${r0.capo}</b>` : ''} → ` +
-        (r0.interval ? `sounds in <b>${esc(r0.keyText)}</b>: <span class="iv">${esc(r0.intervalText)}</span>` : `key <b>${esc(r0.keyText)}</b> (the ${r0.against})`) +
-        ` · ${r0.shift ? `chords shift <b>${r0.shift > 0 ? '+' : ''}${r0.shift}</b> from the tab` : 'chords as in the tab'}`;
+      if (!i.chords) ro.innerHTML = `Key <b>${esc(r0.keyText)}</b> (the ${r0.against})`;
+      else if (bad) ro.textContent = 'Unknown tuning. Use notes like B-E-A-D-F#-B.';
+      else ro.innerHTML = `<b>${esc(r0.shape)}</b> shapes${r0.capo ? ` + capo <b>${r0.capo}</b>` : ''} = ` +
+        (r0.interval ? `key <b>${esc(r0.keyText)}</b>: <span class="iv">${esc(r0.intervalText)}</span>` : `key <b>${esc(r0.keyText)}</b> (the ${r0.against})`) +
+        ` · ${r0.shift ? `chords shifted <b>${r0.shift > 0 ? '+' : ''}${r0.shift}</b>` : 'chords as in the tab'}`;
     }
 
     // books: one per instrument *name*, spanning all songs that have an instrument of that name
@@ -357,21 +380,28 @@ Light the way back home (x2)
     // setlist: booklets for instrument names this song doesn't have (other songs do) get a small selectable card
     $('ghosts').innerHTML = results.filter((x) => !own.has(x.book.key)).map(({ book, r }) =>
       `<div class="card ghost${book.key === state.activeKey ? ' active' : ''}" data-key="${esc(book.key)}"><div class="head"><b class="nm">${esc(book.name)}</b>` +
-      `<span class="cpg">${r.pages ? r.pages + ' p' : ''}</span></div><div class="ro">Not in this song. Select to preview its booklet; configure it in the songs that have it.</div></div>`).join('');
+      `<span class="cpg">${r.pages ? r.pages + ' p' : ''}</span></div><div class="ro">Not in this song</div></div>`).join('');
 
     // info about the active booklet
     const hasTab = (info) => info.s.sections.some((sec) => sec.units.some((u) => u.some((r) => r.kind === 'tab')));
     if (act && act.r.pages) {
       const shifted = act.items.some((it) => hasTab(it.info) && it.inst.chords && it.info.res.get(it.inst.id).shift);
-      const warn = shifted ? ' · ASCII tab frets are printed as in the source (not re-fretted)' : '';
+      const warn = shifted ? ' · tab frets not transposed' : '';
       const pg = `${act.r.pages} page${act.r.pages === 1 ? '' : 's'}`;
       const out = act.r.mode === 'booklet'
-        ? `booklet: ${act.r.sheets} sheet${act.r.sheets === 1 ? '' : 's'}, ${act.r.sides} sides, duplex flip on short edge`
-        : act.r.mode === 'a4'
-          ? `${act.r.sides} A4 portrait sheet${act.r.sides === 1 ? '' : 's'}, one page each (no folding)`
-          : `${act.r.sides} side${act.r.sides === 1 ? '' : 's'}, pages side by side (no folding)`;
-      $('info').textContent = `${pg} → ${out} · ${act.r.size.toFixed(1)}pt${warn}`;
+        ? `booklet, ${act.r.sheets} sheet${act.r.sheets === 1 ? '' : 's'}`
+        : act.r.mode === 'a4' ? 'A4 portrait' : 'side by side';
+      $('info').textContent = `${pg} · ${out} · ${act.r.size.toFixed(1)}pt${warn}`;
     }
+    const printed = state.printAll ? results : act ? [act] : [];
+    $('printhint').innerHTML = `Print on A4 <b>${state.layout === 'a4' ? 'portrait' : 'landscape'}</b>, scale 100%, no margins, no headers or footers.` +
+      (printed.some((x) => x.r.mode === 'booklet') ? ' Booklets: <b>duplex, flip on the short edge</b>, then fold.' : '');
+    // songs whose link does not fit a QR code
+    const noQr = [...new Set(printed.flatMap((x) => x.items).filter((it) => {
+      const c = qrDigits.get(it.info.song.id);
+      return state.qr && c && c.digits && !qrOf(it.info.song, it.inst);
+    }).map((it) => it.info.meta.title))];
+    $('qrnote').textContent = noQr.length ? `Too long for a QR code: ${noQr.join(', ')}.` : 'Scan it to open the song on a phone, or to edit and reprint it.';
     $('foldnote').hidden = !(act && act.r.pages && act.r.mode === 'booklet' && state.view === 'sheets');
     lastResult = results.map(({ book, items, r }) => ({
       key: book.key, name: book.name, songs: items.map((it) => it.info.meta.title),
@@ -386,8 +416,8 @@ Light the way back home (x2)
         const t = infos[i].s.sections.length ? infos[i].meta.title : (sg.text.trim() ? 'Untitled' : 'Empty song');
         const rg = bySong.get(i);
         const pages = !act || !hasContent ? '' : rg
-          ? `<span class="pgrange" title="pages in the ${esc(act.book.name)} booklet">p.${rg.from}${rg.to > rg.from ? '–' + rg.to : ''}</span>`
-          : `<span class="pgrange none" title="this song has no instrument called ${esc(act.book.name)}">–</span>`;
+          ? `<span class="pgrange" title="Pages for ${esc(act.book.name)}">p.${rg.from}${rg.to > rg.from ? '–' + rg.to : ''}</span>`
+          : `<span class="pgrange none" title="No ${esc(act.book.name)} in this song">–</span>`;
         const a = infos[i].s.sections.length ? infos[i].meta.artist : '';
         const ctl = i !== state.cur ? '' : `<span class="sb"><button type="button" data-act="up" title="Move left"${i === 0 ? ' disabled' : ''}>←</button>` +
           `<button type="button" data-act="down" title="Move right"${i === state.songs.length - 1 ? ' disabled' : ''}>→</button>` +
@@ -396,7 +426,7 @@ Light the way back home (x2)
       }).join('');
     }
     $('jamOpen').disabled = song.instruments.length < 2;
-    $('jamOpen').title = song.instruments.length < 2 ? 'Add a second instrument to use jam mode' : 'Show two instruments of this song side by side, scrolling together';
+    $('jamOpen').title = song.instruments.length < 2 ? 'Needs two instruments' : 'Two instruments side by side';
     document.title = hasContent ? `${multi ? 'Setlist' : mine.meta.title}${state.printAll || !act ? '' : ' - ' + act.book.name}` : 'Bandsheet';
     // print view header: which booklet, and (several songs) jump to a song in it
     $('pvInst').innerHTML = results.map((x) => `<option value="${esc(x.book.key)}"${x.book.key === state.activeKey ? ' selected' : ''}>${esc(x.book.name)}</option>`).join('');
@@ -517,6 +547,11 @@ Light the way back home (x2)
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  function syncOptions() {
+    $('layout').value = state.layout; $('printAll').checked = !!state.printAll;
+    for (const k of ['collapse', 'notes', 'qr']) $(k).checked = state[k];
+    for (const k of ['maxFont', 'minFont']) $(k).value = state[k];
+  }
   $('exportCfg').addEventListener('click', downloadConfig);
   // "Report a bug" opens the issue form on GitHub and downloads the config to attach to it (a static page can't upload it for you)
   $('reportBug').addEventListener('click', downloadConfig);
@@ -530,12 +565,10 @@ Light the way back home (x2)
       if (!applyState(o && o.state ? o.state : o)) throw new Error('no songs/instruments found');
     } catch (err) { alert('Could not import: this is not a Bandsheet config (' + err.message + ').'); return; }
     pcache.clear(); pendingScroll = false;
-    $('layout').value = state.layout; $('printAll').checked = !!state.printAll;
-    $('collapse').checked = state.collapse; $('notes').checked = state.notes; $('maxFont').value = state.maxFont; $('minFont').value = state.minFont;
-    loadInputs(); render();
+    syncOptions(); loadInputs(); render();
   });
 
-  // ── baseline + options wiring (edits the current song) ──
+  // ── tab + options wiring (edits the current song) ──
   $('src').addEventListener('input', (e) => { cur().text = e.target.value; update(); });
   $('title').addEventListener('input', (e) => { cur().title = e.target.value; update(); });
   $('artist').addEventListener('input', (e) => { cur().artist = e.target.value; update(); });
@@ -545,6 +578,7 @@ Light the way back home (x2)
   const bind = (id, key, conv) => $(id).addEventListener('input', (e) => { state[key] = conv ? conv(e.target) : e.target.value; update(); });
   bind('collapse', 'collapse', (el) => el.checked);
   bind('notes', 'notes', (el) => el.checked);
+  bind('qr', 'qr', (el) => el.checked);
   bind('layout', 'layout');
   bind('maxFont', 'maxFont', (el) => Math.max(6, Math.min(14, parseFloat(el.value) || 9.5)));
   bind('minFont', 'minFont', (el) => Math.max(5, Math.min(14, parseFloat(el.value) || 7.5)));
@@ -573,7 +607,7 @@ Light the way back home (x2)
     const odd = T.countOdd(ta.value);
     $('toolOdd').classList.toggle('warn', odd > 0);
     const counts = kinds.reduce((a, k) => { a[k.kind] = (a[k.kind] || 0) + 1; return a; }, {});
-    $('estatus').textContent = (odd ? `⚠ ${odd} invisible character${odd === 1 ? '' : 's'} — use “Clean invisible characters”. ` : '') +
+    $('estatus').textContent = (odd ? `⚠ ${odd} invisible character${odd === 1 ? '' : 's'} · ` : '') +
       `${kinds.length} lines · ${counts.header || 0} headers · ${counts.chords || 0} chord lines · ${counts.lyric || 0} lyric lines`;
     $('estatus').dataset.base = $('estatus').textContent;
   }
@@ -587,10 +621,10 @@ Light the way back home (x2)
     $('ePrevInst').innerHTML = song.instruments.map((i) => `<option value="${i.id}"${i.id === ed.inst ? ' selected' : ''}>${esc(i.name.trim() || 'instrument')}</option>`).join('');
     const info = infoOf(song);
     const inst = song.instruments.find((i) => i.id === ed.inst);
-    if (!info.s.sections.length) { $('eprev').innerHTML = '<div class="evinfo">Nothing printable yet.</div>'; return; }
+    if (!info.s.sections.length) { $('eprev').innerHTML = '<div class="evinfo">Nothing to preview yet.</div>'; return; }
     const r = T.renderBook([partOf(info, inst)], { maxSize: state.maxFont, minSize: state.minFont, layout: 'flat' });
     const w = $('eprev').clientWidth - 20;
-    $('eprev').innerHTML = `<div class="evinfo">Preview of “${esc(inst.name.trim() || 'instrument')}” — ${r.pages} A5 page${r.pages === 1 ? '' : 's'}, in reading order</div>` +
+    $('eprev').innerHTML = `<div class="evinfo">${plural(r.pages, 'page')}</div>` +
       `<div id="eprevin" style="zoom:${Math.min(1, w / (841.89 * 96 / 72)).toFixed(3)}">${r.html}</div>`;
   }
   function editorInput() {
@@ -639,7 +673,7 @@ Light the way back home (x2)
   function openEditor() {
     ed.open = true;
     const song = cur();
-    $('etitle').textContent = `Edit tab — ${infoOf(song).meta.title}`;
+    $('etitle').textContent = `Edit tab: ${infoOf(song).meta.title}`;
     $('etext').value = song.text;
     $('editor').hidden = false; document.body.classList.add('editing');
     editorGutter(); editorPreview();
@@ -693,7 +727,7 @@ Light the way back home (x2)
       const inst = cur().instruments.find((i) => i.id === id);
       const r0 = res.get(inst.id);
       const secs = T.applyInstrument(s, inst, r0.shift, state.collapse);
-      $('jt' + k).innerHTML = `<button type="button" class="jlink small" data-k="${k}" title="Copy a link that opens only this instrument (for a phone)">Link</button><b>${esc(inst.name.trim() || 'instrument')}</b><div>${esc(T.describe(inst, r0, base))}</div>`;
+      $('jt' + k).innerHTML = `<button type="button" class="jlink small" data-k="${k}" title="Copy a link that opens this instrument">Copy link</button><b>${esc(inst.name.trim() || 'instrument')}</b><div>${esc(T.describe(inst, r0, base))}</div>`;
       const at = keep ? jamPos(jam[k]) : null;
       $('jam').style.setProperty('--jf', state.jamFont + 'px');
       jam[k].innerHTML = T.jamHtml(secs, paneCols(jam[k]));
@@ -746,9 +780,9 @@ Light the way back home (x2)
     const { s, base, res } = setup();
     const r0 = res.get(inst.id);
     $('rdSong').hidden = state.songs.length < 2;
-    $('rdSong').innerHTML = state.songs.map((sg, n) => `<option value="${n}"${n === state.cur ? ' selected' : ''}>${esc(sg.title.trim() || 'Song ' + (n + 1))}</option>`).join('');
+    $('rdSong').innerHTML = state.songs.map((sg, n) => `<option value="${n}"${n === state.cur ? ' selected' : ''}>${esc(sg.title.trim() || parsedOf(sg).title || 'Song ' + (n + 1))}</option>`).join('');
     $('jamA').innerHTML = song.instruments.map((i) => `<option value="${i.id}"${i.id === inst.id ? ' selected' : ''}>${esc(i.name.trim() || 'instrument')}</option>`).join('');
-    $('jtA').innerHTML = `<button type="button" class="jlink small" data-k="A" title="Copy a link to this view">Link</button><b>${esc(song.title.trim() || 'Untitled')}</b> · ${esc(inst.name.trim() || 'instrument')}<div>${esc(T.describe(inst, r0, base))}</div>`;
+    $('jtA').innerHTML = `<button type="button" class="jlink small" data-k="A" title="Copy a link that opens this instrument">Copy link</button><b>${esc(song.title.trim() || s.title || 'Untitled')}</b> · ${esc(inst.name.trim() || 'instrument')}<div>${esc(T.describe(inst, r0, base))}</div>`;
     $('jam').style.setProperty('--jf', state.jamFont + 'px');
     const at = keep ? jamPos(jam.A) : null;
     jam.A.innerHTML = `<div class="jtitle jtitle-in">${$('jtA').innerHTML}</div>` + T.jamHtml(T.applyInstrument(s, inst, r0.shift, state.collapse), paneCols(jam.A));
@@ -767,7 +801,7 @@ Light the way back home (x2)
     if (!hasContent) return;
     const sc = $('ipScroll');
     if (!inst) {
-      $('ipTitle').innerHTML = `<b>${esc(act ? act.book.name : '')}</b><div>This song has no instrument with that name. Select one of this song's instruments below.</div>`;
+      $('ipTitle').innerHTML = `<b>${esc(act ? act.book.name : '')}</b><div>Not in this song</div>`;
       sc.innerHTML = ''; inlineKey = null;
       return;
     }
@@ -817,7 +851,7 @@ Light the way back home (x2)
     const hash = T.buildHash(Object.assign({ s: await T.encodeShare(T.shareSnapshot(state)) }, view || {}));
     const url = location.href.split('#')[0] + '#' + hash;
     const kb = Math.round(url.length / 1024);
-    try { await navigator.clipboard.writeText(url); flash(kb >= 8 ? `Copied (long: ${kb} KB)` : 'Copied ✓'); }
+    try { await navigator.clipboard.writeText(url); flash(kb >= 8 ? `Copied (long link: ${kb} KB)` : 'Copied ✓'); }
     catch (e) { window.prompt('Copy this link:', url); }
   }
   $('shareLink').addEventListener('click', (e) => copyLink(e.currentTarget));
@@ -843,8 +877,29 @@ Light the way back home (x2)
     try {
       const snap = await T.decodeShare(h.s);
       const same = hasWork() && JSON.stringify(snap.songs.map((x) => x.text)) === JSON.stringify(state.songs.map((x) => x.text));
-      if (hasWork() && !same && !confirm('Open this shared link? It replaces the tabs currently saved in this browser.')) return false;
+      if (hasWork() && !same && !confirm('Open this link? It replaces the songs saved in this browser.')) return false;
       if (!applyState(snap)) throw new Error('no songs found');
+      save();
+      return true;
+    } catch (err) { alert('This link could not be opened (' + err.message + ').'); return false; }
+  }
+  /** A printed QR code: one song. It joins the setlist (nothing saved is replaced); a song that is already there is just opened. */
+  async function openSongLink(h) {
+    try {
+      const snap = await T.decodeSong(h.q);
+      const sg = snap.songs[0], key = T.songKey(sg);
+      const at = state.songs.findIndex((x) => T.songKey(x) === key);
+      if (at >= 0) state.cur = at;
+      else if (!hasWork()) { if (!applyState(snap)) throw new Error('no songs found'); }
+      else {
+        const ns = newSong(sg.instruments.map((i) => Object.assign({}, i, { id: nextId++ })));
+        Object.assign(ns, { text: sg.text, title: sg.title, artist: sg.artist, base: sg.base });
+        if (sg.ref) ns.ref = ns.instruments[sg.ref - 1].id;
+        state.songs.push(ns);
+        state.cur = state.songs.length - 1;
+      }
+      const inst = cur().instruments.find((i) => norm(i.name) === norm(h.i)) || cur().instruments[0];
+      state.activeKey = instKey(inst);
       save();
       return true;
     } catch (err) { alert('This link could not be opened (' + err.message + ').'); return false; }
@@ -852,14 +907,12 @@ Light the way back home (x2)
   (async () => {
     const h = T.parseHash(location.hash);
     let ok = true;
-    if (h.s) { ok = await openSharedLink(h); if (!ok) setHash({}); }
-    $('layout').value = state.layout; $('printAll').checked = !!state.printAll;
-    $('collapse').checked = state.collapse; $('notes').checked = state.notes; $('maxFont').value = state.maxFont; $('minFont').value = state.minFont;
-    loadInputs();
-    render();
+    if (h.q) { ok = await openSongLink(h); if (!ok) setHash({}); }
+    else if (h.s) { ok = await openSharedLink(h); if (!ok) setHash({}); }
+    syncOptions(); loadInputs(); render();
     // on a phone the full-screen reader is the default (that is what you open a link for); "Back" reaches the editor
     const phone = matchMedia('(pointer: coarse) and (max-width: 820px)').matches;
-    if (ok && h.v === 'read') openReader(h.n, h.i);
+    if (ok && (h.v === 'read' || h.q)) openReader(h.q ? state.cur : h.n, h.i);
     else if (ok && phone && state.songs.some((sg) => sg.text.trim())) {
       const inst = cur().instruments.find((i) => instKey(i) === state.activeKey) || cur().instruments[0];
       openReader(state.cur, inst.name.trim());

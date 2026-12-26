@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const T = require('../bandsheet.js');
+const QR = require('../qr.js');
 
 const inst = (o) => Object.assign({ name: 'g', chords: true, tuning: 'standard', capo: '', shape: '' }, o);
 const segsOf = (r) => r.segs.map((g) => [g.c, g.t]);
@@ -154,14 +155,14 @@ test('setting both shape and capo may land in another key; interval vs song key'
   assert.deepEqual([r.keyText, r.interval, r.shift], ['G', 7, 0]);
   r = T.resolveInstrument(inst({ capo: 2 }), base); // only capo: shape computed, stays in C
   assert.deepEqual([r.interval, r.shapeAuto, r.shape], [0, true, 'Bb']);
-  assert.match(T.describe(inst({ shape: 'G', capo: 0 }), T.resolveInstrument(inst({ shape: 'G', capo: 0 }), base), base), /sounds in G: perfect 5th above the song key C \(\+7, = perfect 4th below\)/);
+  assert.match(T.describe(inst({ shape: 'G', capo: 0 }), T.resolveInstrument(inst({ shape: 'G', capo: 0 }), base), base), /key G: perfect 5th above the song key C \(\+7, = perfect 4th below\)/);
 });
 test('describe states shape, capo and key', () => {
   const base = T.resolveBaseline(bl({}), detC);
   const g = inst({ tuning: 'baritone-b' });
   const d = T.describe(g, T.resolveInstrument(g, base), base);
-  assert.match(d, /5 semitones below standard.*no capo.*F shapes \(tab's C played as F\).*key C/);
-  assert.match(T.describe(inst({ chords: false }), T.resolveInstrument(inst({ chords: false }), base), base), /sings in C/);
+  assert.match(d, /5 semitones below standard.*no capo.*F shapes \(tab: C\).*key C/);
+  assert.match(T.describe(inst({ chords: false }), T.resolveInstrument(inst({ chords: false }), base), base), /lyrics only · key C/);
 });
 test('renders sheets for a real-ish song', () => {
   const song = T.parse(SHEET);
@@ -338,8 +339,8 @@ test('share links round-trip the config and parse their hash', async () => {
   assert.match(enc, /^[zr][A-Za-z0-9_-]+$/);
   assert.deepEqual(await T.decodeShare(enc), JSON.parse(JSON.stringify(snap)));
   const h = T.buildHash({ s: enc, v: 'read', n: 2, i: 'guitar 1' });
-  assert.deepEqual(T.parseHash('#' + h), { s: enc, v: 'read', n: 2, i: 'guitar 1' });
-  assert.deepEqual(T.parseHash(''), { s: null, v: null, n: null, i: null });
+  assert.deepEqual(T.parseHash('#' + h), { s: enc, v: 'read', n: 2, i: 'guitar 1', q: null });
+  assert.deepEqual(T.parseHash(''), { s: null, v: null, n: null, i: null, q: null });
 });
 
 test('jamHtml wraps long lines to the pane width, chords staying over their words', () => {
@@ -405,4 +406,27 @@ test('a reference instrument sets the reference key; the song key never changes'
   // a lyrics-only instrument can't be the reference
   r = T.resolveWithReference(bl, det, [inst({ id: 1, chords: false, capo: 5 })], 1);
   assert.equal(r.ref, null);
+});
+
+test('a song survives the trip through its QR digits', async () => {
+  const song = { text: 'C  G\nhéllo ♯ wörld\n', title: 'T', artist: '', base: { shape: '', capo: 2, key: '' }, ref: 9,
+    instruments: [inst({ id: 4, name: 'vox', chords: false }), inst({ id: 9, name: 'guitar', capo: 3 })] };
+  const digits = await T.encodeSong(song, { collapse: true, notes: false, qr: true, maxFont: 9, minFont: 7, layout: 'flat' });
+  assert.match(digits, /^\d+$/);
+  const o = await T.decodeSong(digits);
+  assert.equal(T.songKey(o.songs[0]), T.songKey(song));
+  assert.equal(o.songs[0].ref, 2);
+  assert.deepEqual([o.collapse, o.notes, o.maxFont, o.layout], [true, false, 9, 'flat']);
+  assert.equal(T.parseHash('#i=guitar+1&q=' + digits).q, digits);
+  await assert.rejects(T.decodeSong('abc'));
+});
+
+test('QR code: sized to the data, null when it does not fit; the song never runs into it', () => {
+  assert.equal(QR.encode('https://example.com/', '').n, 25);
+  assert.equal(QR.encode('', '1'.repeat(5000), 30), null);
+  const qr = QR.encode('https://example.com/#q=', '1234567890'.repeat(150), 30);
+  const line = (n) => '[Verse]\n' + ('C  G\n' + 'la '.repeat(n).trim() + '\n').repeat(12);
+  const at = (n, q) => T.layout(T.applyInstrument(T.parse(line(n)), inst({}), 0), { title: 'T', artist: '', instName: 'g', desc: 'd', notes: [], qr: q }, 9.5, false, 7.5);
+  assert.equal(at(4, qr).pages[0][0].y, at(4, null).pages[0][0].y);   // short lines sit beside the code
+  assert.ok(at(22, qr).pages[0].filter((p) => p.row.kind === 'lyric')[0].y >= qr.n);   // long ones go below it
 });

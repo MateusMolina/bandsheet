@@ -3,7 +3,7 @@
   "private": true,
   "description": "One setlist, a part for every player: paste chord sheets / tabs, configure each instrument against them, share a link or print booklets",
   "scripts": {
-    "test": "node --test tests/",
+    "test": "node --test tests/*.test.js",
     "stamp": "node scripts/stamp.js"
   }
 }
